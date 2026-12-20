@@ -331,16 +331,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var transcriptsLoading by mutableStateOf(false)
         private set
 
-    fun loadTranscripts(id: String = jobId ?: return) {
+    fun loadTranscripts(id: String? = null) {
+        val resolvedId = id ?: jobId ?: return
         if (transcriptsLoading) return
         transcriptsLoading = true
         viewModelScope.launch {
             try {
-                val fw = runCatching { api.fetchTranscript(id, Engines.FASTER_WHISPER) }.getOrDefault(emptyList())
-                val wx = runCatching { api.fetchTranscript(id, Engines.WHISPERX) }.getOrDefault(emptyList())
+                val fw = runCatching { api.fetchTranscript(resolvedId, Engines.FASTER_WHISPER) }.getOrDefault(emptyList())
+                val wx = runCatching { api.fetchTranscript(resolvedId, Engines.WHISPERX) }.getOrDefault(emptyList())
                 if (fw.isNotEmpty()) transcripts[Engines.FASTER_WHISPER] = fw
                 if (wx.isNotEmpty()) transcripts[Engines.WHISPERX] = wx
-                mergedSegments = runCatching { api.fetchMergedTranscript(id) }.getOrDefault(emptyList())
+                mergedSegments = runCatching { api.fetchMergedTranscript(resolvedId) }.getOrDefault(emptyList())
             } finally {
                 transcriptsLoading = false
             }
