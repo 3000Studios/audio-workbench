@@ -1,0 +1,8 @@
+*.iml
+.gradle/
+build/
+app/build/
+backend/jobs/
+__pycache__/
+*.pyc
+local.properties
