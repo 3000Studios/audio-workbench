@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Share
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.studios3000.audioworkbench.state.AppViewModel
 import com.studios3000.audioworkbench.state.Tab
 import com.studios3000.audioworkbench.ui.screens.CompareScreen
+import com.studios3000.audioworkbench.ui.screens.EqScreen
 import com.studios3000.audioworkbench.ui.screens.ExportScreen
 import com.studios3000.audioworkbench.ui.screens.LibraryScreen
 import com.studios3000.audioworkbench.ui.screens.ProcessScreen
@@ -78,6 +80,7 @@ private fun Tab.icon(): ImageVector = when (this) {
     Tab.LIBRARY -> Icons.Filled.LibraryMusic
     Tab.PROCESS -> Icons.Filled.PlayCircle
     Tab.COMPARE -> Icons.Filled.CompareArrows
+    Tab.EQ -> Icons.Filled.GraphicEq
     Tab.WORDS -> Icons.Filled.TextFields
     Tab.EXPORT -> Icons.Filled.Share
     Tab.TOOLS -> Icons.Filled.Build
@@ -113,6 +116,7 @@ fun AudioWorkbenchApp(vm: AppViewModel) {
                 Tab.LIBRARY -> LibraryScreen(vm)
                 Tab.PROCESS -> ProcessScreen(vm)
                 Tab.COMPARE -> CompareScreen(vm)
+                Tab.EQ -> EqScreen(vm)
                 Tab.WORDS -> WordsScreen(vm)
                 Tab.EXPORT -> ExportScreen(vm)
                 Tab.TOOLS -> ToolsScreen(onNavigate = { currentTab = it })

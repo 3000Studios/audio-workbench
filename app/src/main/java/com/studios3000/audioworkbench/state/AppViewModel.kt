@@ -1,6 +1,7 @@
 package com.studios3000.audioworkbench.state
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -13,9 +14,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.studios3000.audioworkbench.audio.EqAudioProcessor
 import com.studios3000.audioworkbench.data.ApiClient
 import com.studios3000.audioworkbench.data.Engines
+import com.studios3000.audioworkbench.data.EqParams
+import com.studios3000.audioworkbench.data.EqPreset
 import com.studios3000.audioworkbench.data.JobStatus
 import com.studios3000.audioworkbench.data.MergedSegment
 import com.studios3000.audioworkbench.data.RecordingItem
@@ -33,11 +41,13 @@ enum class Tab(val label: String) {
     LIBRARY("Library"),
     PROCESS("Process"),
     COMPARE("Compare"),
+    EQ("EQ"),
     WORDS("Words"),
     EXPORT("Export"),
     TOOLS("3K Tools")
 }
 
+@OptIn(UnstableApi::class)
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settings = SettingsStore(application)
@@ -222,8 +232,61 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         version == Engines.MASTER && jobId != null ||
             jobStatus?.versions?.get(version)?.status == "done"
 
+    // ---------- Equalizer / filters ----------
+    var eqParams by mutableStateOf(settings.loadEqParams())
+        private set
+
+    /** Runs the EQ chain on the player's PCM stream (see EqAudioProcessor). */
+    val eqProcessor: EqAudioProcessor = EqAudioProcessor().apply { setParams(eqParams) }
+
+    var userPresets by mutableStateOf(settings.loadUserPresets())
+        private set
+
+    /** Single write path for every EQ change: state, processor, disk. */
+    fun updateEq(params: EqParams) {
+        eqParams = params
+        eqProcessor.setParams(params)
+        settings.saveEqParams(params)
+    }
+
+    /** Applying a preset always turns the EQ on so the change is audible. */
+    fun applyEqPreset(params: EqParams) {
+        updateEq(params.copy(enabled = true))
+        statusMessage = "EQ preset applied"
+    }
+
+    fun saveUserPreset(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        val updated = userPresets.filterNot { it.name.equals(trimmed, ignoreCase = true) } +
+            EqPreset(trimmed, eqParams)
+        userPresets = updated
+        settings.saveUserPresets(updated)
+        statusMessage = "Preset saved: $trimmed"
+    }
+
+    fun deleteUserPreset(name: String) {
+        val updated = userPresets.filterNot { it.name == name }
+        userPresets = updated
+        settings.saveUserPresets(updated)
+        statusMessage = "Preset deleted: $name"
+    }
+
     // ---------- Playback (single ExoPlayer, instant A/B switch) ----------
-    val player: ExoPlayer = ExoPlayer.Builder(application).build()
+    val player: ExoPlayer = run {
+        val renderersFactory = object : DefaultRenderersFactory(application) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder()
+                .setAudioProcessors(arrayOf(eqProcessor))
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .build()
+        }
+        ExoPlayer.Builder(application, renderersFactory).build()
+    }
     var isPlaying by mutableStateOf(false)
         private set
     var positionMs by mutableStateOf(0L)
