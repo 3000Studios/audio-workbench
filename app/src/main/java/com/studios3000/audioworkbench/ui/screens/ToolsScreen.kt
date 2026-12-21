@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -22,40 +26,58 @@ import com.studios3000.audioworkbench.ui.theme.AwPlasmaCyan
 private data class ToolCard(
     val title: String,
     val description: String,
-    val target: Tab
+    val target: Tab? = null,
+    val subpage: String? = null
 )
 
 /**
- * 3K Tools: the absorbed 3K Audio module home. Every card routes to the real
- * screen that runs that engine — no dead buttons.
+ * 3K Tools — the consolidated 3K Audio module home (2026-12-21).
+ * Every card opens a REAL working module: on-device tools run in-app,
+ * engine tools route to the screen that runs that engine. No dead cards,
+ * no "arrives in the next build" placeholders.
  */
 @Composable
 fun ToolsScreen(onNavigate: (Tab) -> Unit) {
+    var subpage by remember { mutableStateOf<String?>(null) }
+    when (subpage) {
+        "tuner" -> { TunerScreen(onBack = { subpage = null }); return }
+        "noise" -> { NoiseScreen(onBack = { subpage = null }); return }
+    }
     val cards = listOf(
         ToolCard(
-            "Studio",
-            "The processing home: upload the Master and run the full GPU engine chain.",
-            Tab.PROCESS
+            "AI Vocal Rescue",
+            "NEW: finds buried/subsonic-masked vocals, auto-sets its controls from analysis, isolates + amplifies, live transcript.",
+            target = Tab.RESCUE
         ),
         ToolCard(
-            "Isolator",
-            "UVR vocal isolation. Run it in Process, then A/B the UVR version in Compare.",
-            Tab.COMPARE
+            "Chromatic Tuner",
+            "3K Audio Tuner mega-app module: autocorrelation pitch, note + cents, on-device mic.",
+            subpage = "tuner"
         ),
         ToolCard(
-            "Voice",
-            "ClearerVoice speech extraction. Run it in Process, then compare the ClearerVoice version.",
-            Tab.COMPARE
+            "Studio EQ",
+            "Touch EQ + high-pass/low-pass + presets, applied live to playback (the v1.1.0 EQ, kept).",
+            target = Tab.EQ
         ),
         ToolCard(
-            "Noise",
-            "DeepFilterNet noise suppression. Run it in Process, then compare the cleaned version.",
-            Tab.COMPARE
+            "Noise Machine",
+            "3K Audio Noise Machine module: white / pink / brown noise generated on-device.",
+            subpage = "noise"
         ),
         ToolCard(
-            "EQ",
-            "Per-version gain and level balancing lives in Compare — set each version 0–200% and A/B instantly.",
-            Tab.COMPARE
+            "Studio (engine chain)",
+            "Upload the Master and run the full Legion GPU engine chain in parallel.",
+            target = Tab.PROCESS
+        ),
+        ToolCard(
+            "Isolator / Voice / Noise engines",
+            "UVR vocal isolation, ClearerVoice speech extraction, SepFormer separation, DeepFilterNet denoise — run in Process, A/B in Compare.",
+            target = Tab.COMPARE
+        ),
+        ToolCard(
+            "Words",
+            "Faster-Whisper vs WhisperX timestamped transcripts with the cross-verified merged view.",
+            target = Tab.WORDS
         )
     )
     LazyColumn(
@@ -65,18 +87,20 @@ fun ToolsScreen(onNavigate: (Tab) -> Unit) {
         item {
             SectionTitle("3K Tools")
             Text(
-                "The 3K Audio toolkit, rebuilt inside Audio Workbench and powered by the Legion backend engines.",
+                "The whole 3K Audio toolkit, consolidated into Audio Workbench — one app, one repo.",
                 color = AwMuted
             )
         }
         items(cards.size) { index ->
             val card = cards[index]
-            AwCard(modifier = Modifier.clickable { onNavigate(card.target) }) {
+            AwCard(modifier = Modifier.clickable {
+                card.subpage?.let { subpage = it } ?: card.target?.let { onNavigate(it) }
+            }) {
                 Column {
                     Text(card.title, fontSize = 22.sp, fontWeight = FontWeight.Black, color = AwNeonPurple)
                     Text(card.description, color = AwMuted, fontSize = 14.sp)
                     Text(
-                        "Open ${card.target.label} →",
+                        "Open \u2192",
                         color = AwPlasmaCyan, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 8.dp)
                     )
@@ -85,8 +109,9 @@ fun ToolsScreen(onNavigate: (Tab) -> Unit) {
         }
         item {
             Text(
-                "On-device tools from 3K Audio (live pickup, bone conduction, haptics) arrive in the " +
-                    "next build — this build runs the full GPU toolchain on the Legion backend.",
+                "Web-era modules not ported as separate screens are folded in: Frequency Isolator \u2192 " +
+                    "the Rescue EQ + UVR isolation; Voice Changer / Live Mic \u2192 engine chain in Process; " +
+                    "the standalone 10-band Graphic EQ \u2192 the touch EQ. See CONSOLIDATION.md in the repo.",
                 color = AwMuted, fontSize = 11.sp
             )
         }

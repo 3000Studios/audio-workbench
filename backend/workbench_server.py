@@ -17,6 +17,9 @@ Endpoints:
   GET  /jobs/{id}/transcript/{engine}   (faster_whisper|whisperx) -> word timestamps
   GET  /jobs/{id}/transcript/merged     -> cross-verified segments
   GET  /jobs/{id}/export.zip
+  POST /jobs/{id}/rescue/analyze  -> AI Vocal Rescue analysis + auto params
+  POST /jobs/{id}/rescue/render   -> render rescued.wav from params (JSON body)
+  GET  /jobs/{id}/rescue          -> rescue state (analysis, params, measures, words)
 
 Original upload is stored as master.wav and NEVER modified.
 """
@@ -103,6 +106,15 @@ def probe_engines():
     engines["whisperx"] = {"available": bool(wx), "detail": wx or "whisperx CLI not on PATH"}
 
     engines["ffmpeg"] = {"available": bool(_which("ffmpeg")), "detail": _which("ffmpeg") or "ffmpeg missing"}
+
+    # AI Vocal Rescue: local DSP analysis (numpy) + ffmpeg render + FW transcript.
+    try:
+        import numpy  # noqa: F401
+        import vocal_rescue  # noqa: F401
+        engines["vocal_rescue"] = {"available": bool(_which("ffmpeg")),
+                                   "detail": "numpy analysis + ffmpeg DSP (local)"}
+    except Exception as e:
+        engines["vocal_rescue"] = {"available": False, "detail": f"numpy/vocal_rescue missing: {e}"}
     return engines
 
 
@@ -330,6 +342,82 @@ def process_job(job_id):
     save_state(job_id, st)
 
 
+# ------------------------------------------------------- AI Vocal Rescue
+
+def _rescue_path(job_id):
+    return job_dir(job_id) / "rescue.json"
+
+
+def load_rescue(job_id):
+    p = _rescue_path(job_id)
+    if not p.exists():
+        return {"status": "idle"}
+    return json.loads(p.read_text("utf-8"))
+
+
+def save_rescue(job_id, data):
+    p = _rescue_path(job_id)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), "utf-8")
+    tmp.replace(p)
+
+
+def rescue_analyze(job_id):
+    import vocal_rescue
+    jd = job_dir(job_id)
+    analysis, params = vocal_rescue.analyze(jd / "master.wav")
+    data = {"status": "analyzed", "analysis": analysis, "params": params,
+            "before": vocal_rescue.measure(jd / "master.wav")}
+    save_rescue(job_id, data)
+    return data
+
+
+def rescue_render(job_id, params):
+    import vocal_rescue
+    jd = job_dir(job_id)
+    data = load_rescue(job_id)
+    data["status"] = "rendering"
+    data["params"] = params
+    save_rescue(job_id, data)
+    try:
+        out = jd / "rescue.wav"
+        vocal_rescue.render(jd / "master.wav", params, out)
+        try:
+            make_spectrogram(out, jd / "spec_rescue.png")
+        except Exception:
+            pass
+        data = load_rescue(job_id)
+        data["after"] = vocal_rescue.measure(out)
+        data["status"] = "transcribing"
+        save_rescue(job_id, data)
+        # Live transcription of the rescued vocal (local Faster-Whisper only).
+        try:
+            tx_dir = jd / "rescue_tx"
+            tx_dir.mkdir(exist_ok=True)
+            transcribe_faster_whisper(job_id, out, tx_dir)
+            words = json.loads((tx_dir / "faster_whisper.json").read_text("utf-8"))
+            data = load_rescue(job_id)
+            data["transcript"] = words
+            data["transcript_status"] = "done"
+        except Exception as e:
+            data = load_rescue(job_id)
+            data["transcript_status"] = "unavailable"
+            data["transcript_detail"] = str(e)[:300]
+        data["status"] = "done"
+        save_rescue(job_id, data)
+        # Surface rescue as a comparable version in the job state.
+        st = load_state(job_id)
+        if st:
+            st.setdefault("versions", {})["rescue"] = {
+                "status": "done", "duration": wav_duration(out)}
+            save_state(job_id, st)
+    except Exception as e:
+        data = load_rescue(job_id)
+        data["status"] = "failed"
+        data["error"] = str(e)[:400]
+        save_rescue(job_id, data)
+
+
 # ------------------------------------------------------- cross-verification
 
 def _norm(w):
@@ -456,6 +544,11 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     return self._json({"error": str(e)[:200]}, 500)
             return self._file(png, "image/png")
+        m = re.match(r"^/jobs/([\w-]+)/rescue$", p)
+        if m:
+            if not load_state(m.group(1)):
+                return self._json({"error": "no such job"}, 404)
+            return self._json(load_rescue(m.group(1)))
         m = re.match(r"^/jobs/([\w-]+)/transcript/merged$", p)
         if m:
             return self._json(merged_transcript(m.group(1)))
@@ -500,7 +593,18 @@ class Handler(BaseHTTPRequestHandler):
             job_id = uuid.uuid4().hex[:12]
             jd = job_dir(job_id)
             jd.mkdir(parents=True)
-            (jd / "master.wav").write_bytes(data)
+            # Ingest fix (2026-12-21): uploads arrive as mp3/m4a/etc but were
+            # stored verbatim as "master.wav" — a mislabeled file that broke
+            # wav parsing and wav-expecting engines. Keep the original bytes,
+            # then normalise to a real PCM WAV master via ffmpeg.
+            raw = jd / "master_original"
+            raw.write_bytes(data)
+            conv = run(["ffmpeg", "-y", "-v", "error", "-i", str(raw),
+                        "-ar", "44100", "-ac", "1", str(jd / "master.wav")])
+            if not (jd / "master.wav").exists():
+                # ffmpeg could not decode it — fall back to the raw bytes so
+                # the job exists and the failure surfaces in processing.
+                (jd / "master.wav").write_bytes(data)
             try:
                 make_spectrogram(jd / "master.wav", jd / "spec_master.png")
             except Exception:
@@ -519,6 +623,30 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "no such job"}, 404)
             threading.Thread(target=process_job, args=(job_id,), daemon=True).start()
             return self._json({"ok": True, "job_id": job_id})
+        m = re.match(r"^/jobs/([\w-]+)/rescue/analyze$", p)
+        if m:
+            job_id = m.group(1)
+            if not load_state(job_id):
+                return self._json({"error": "no such job"}, 404)
+            try:
+                return self._json(rescue_analyze(job_id))
+            except Exception as e:
+                return self._json({"error": str(e)[:300]}, 500)
+        m = re.match(r"^/jobs/([\w-]+)/rescue/render$", p)
+        if m:
+            job_id = m.group(1)
+            if not load_state(job_id):
+                return self._json({"error": "no such job"}, 404)
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length) if length else b"{}"
+            try:
+                params = json.loads(body or b"{}").get("params") or load_rescue(job_id).get("params")
+            except Exception:
+                params = None
+            if not params:
+                return self._json({"error": "no params — run analyze first"}, 400)
+            threading.Thread(target=rescue_render, args=(job_id, params), daemon=True).start()
+            return self._json({"ok": True, "job_id": job_id, "status": "rendering"})
         return self._json({"error": "not found"}, 404)
 
 

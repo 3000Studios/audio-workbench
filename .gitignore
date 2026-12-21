@@ -6,3 +6,6 @@ backend/jobs/
 __pycache__/
 *.pyc
 local.properties
+*.apk
+build-v*.log
+masters-backup-*/

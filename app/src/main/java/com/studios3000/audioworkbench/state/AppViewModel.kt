@@ -42,6 +42,7 @@ enum class Tab(val label: String) {
     PROCESS("Process"),
     COMPARE("Compare"),
     EQ("EQ"),
+    RESCUE("Rescue"),
     WORDS("Words"),
     EXPORT("Export"),
     TOOLS("3K Tools")
@@ -229,8 +230,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun isVersionReady(version: String): Boolean =
-        version == Engines.MASTER && jobId != null ||
-            jobStatus?.versions?.get(version)?.status == "done"
+        version == Engines.MASTER && (jobId != null || selectedRecording != null) ||
+            jobStatus?.versions?.get(version)?.status == "done" ||
+            (version == Engines.RESCUE && rescueState.status == "done")
 
     // ---------- Equalizer / filters ----------
     var eqParams by mutableStateOf(settings.loadEqParams())
@@ -331,6 +333,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * current position is preserved so A/B comparison is instant and synced.
      */
     fun playVersion(version: String, keepPosition: Boolean = true) {
+        // FIX (2026-12-21): the MASTER is a local file — it must play with no
+        // backend and no job. Previously every playback path demanded a
+        // backend jobId, so an imported recording could not be played at all
+        // while the Legion backend was down.
+        if (version == Engines.MASTER) {
+            val local = selectedRecording?.file
+            if (local != null && local.exists()) {
+                val wasPlaying = player.isPlaying
+                val resumeAt = if (keepPosition && activeVersion == Engines.MASTER) {
+                    player.currentPosition
+                } else 0L
+                activeVersion = version
+                applyGain(version)
+                player.setMediaItem(MediaItem.fromUri(Uri.fromFile(local)), resumeAt)
+                player.prepare()
+                player.playWhenReady = wasPlaying || resumeAt == 0L
+                if (resumeAt > 0) positionMs = resumeAt
+                return
+            }
+        }
         val id = jobId ?: run {
             statusMessage = "Run PROCESS ALL first so the backend has this recording"
             return
@@ -371,9 +393,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyGain(version: String) {
-        // ExoPlayer volume is 0..1; gains above 100% are stored per version and
-        // capped at unity here rather than distorting via an extra amplifier stage.
-        player.volume = (gains[version] ?: 1f).coerceIn(0f, 1f)
+        // FIX (2026-12-21): route the full 0–200% range through the PCM
+        // processor's gain stage. ExoPlayer volume alone caps at 1.0 and
+        // silently ignored every setting above 100%.
+        val g = (gains[version] ?: 1f).coerceIn(0f, 2f)
+        eqProcessor.setPlaybackGain(g)
+        player.volume = 1f
     }
 
     // ---------- Spectrograms ----------
@@ -410,6 +435,76 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    // ---------- AI Vocal Rescue ----------
+    var rescueState by mutableStateOf(com.studios3000.audioworkbench.data.RescueState())
+        private set
+    var rescueParams by mutableStateOf<com.studios3000.audioworkbench.data.RescueParams?>(null)
+    var rescueBusy by mutableStateOf(false)
+        private set
+    var rescueError by mutableStateOf<String?>(null)
+        private set
+    private var rescuePoll: Job? = null
+
+    /** Uploads the selected master if the backend has no job for it yet. */
+    private suspend fun ensureJobId(): String {
+        jobId?.let { return it }
+        val recording = selectedRecording ?: error("Pick a recording in Library first")
+        val id = api.createJob(recording.file)
+        jobId = id
+        return id
+    }
+
+    fun analyzeRescue() {
+        if (rescueBusy) return
+        rescueBusy = true
+        rescueError = null
+        viewModelScope.launch {
+            try {
+                val id = ensureJobId()
+                val state = api.rescueAnalyze(id)
+                rescueState = state
+                rescueParams = state.params
+                statusMessage = "AI analysis complete — settings populated"
+            } catch (e: Exception) {
+                rescueError = e.message ?: "Analysis failed"
+            } finally {
+                rescueBusy = false
+            }
+        }
+    }
+
+    fun renderRescue() {
+        val params = rescueParams ?: run {
+            rescueError = "Run the AI analysis first"
+            return
+        }
+        if (rescueBusy) return
+        rescueBusy = true
+        rescueError = null
+        viewModelScope.launch {
+            try {
+                val id = ensureJobId()
+                api.rescueRender(id, params)
+                rescuePoll?.cancel()
+                while (true) {
+                    val state = api.rescueState(id)
+                    rescueState = state
+                    if (state.status == "done" || state.status == "failed") {
+                        if (state.status == "failed") rescueError = state.error ?: "Render failed"
+                        break
+                    }
+                    delay(2000)
+                }
+            } catch (e: Exception) {
+                rescueError = e.message ?: "Rescue failed"
+            } finally {
+                rescueBusy = false
+            }
+        }
+    }
+
+    fun playRescued() = playVersion(Engines.RESCUE, keepPosition = false)
 
     // ---------- Export / share ----------
     /** Downloads export.zip to a temp file; the caller writes it to a CreateDocument Uri. */

@@ -38,6 +38,7 @@ import com.studios3000.audioworkbench.ui.screens.EqScreen
 import com.studios3000.audioworkbench.ui.screens.ExportScreen
 import com.studios3000.audioworkbench.ui.screens.LibraryScreen
 import com.studios3000.audioworkbench.ui.screens.ProcessScreen
+import com.studios3000.audioworkbench.ui.screens.RescueScreen
 import com.studios3000.audioworkbench.ui.screens.ToolsScreen
 import com.studios3000.audioworkbench.ui.screens.WordsScreen
 import com.studios3000.audioworkbench.ui.theme.AudioWorkbenchTheme
@@ -84,6 +85,7 @@ private fun Tab.icon(): ImageVector = when (this) {
     Tab.WORDS -> Icons.Filled.TextFields
     Tab.EXPORT -> Icons.Filled.Share
     Tab.TOOLS -> Icons.Filled.Build
+    Tab.RESCUE -> Icons.Filled.GraphicEq
 }
 
 @Composable
@@ -117,6 +119,7 @@ fun AudioWorkbenchApp(vm: AppViewModel) {
                 Tab.PROCESS -> ProcessScreen(vm)
                 Tab.COMPARE -> CompareScreen(vm)
                 Tab.EQ -> EqScreen(vm)
+                Tab.RESCUE -> RescueScreen(vm)
                 Tab.WORDS -> WordsScreen(vm)
                 Tab.EXPORT -> ExportScreen(vm)
                 Tab.TOOLS -> ToolsScreen(onNavigate = { currentTab = it })

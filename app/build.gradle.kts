@@ -12,11 +12,28 @@ android {
         applicationId = "com.studios3000.audioworkbench"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
+    }
+
+    // Pinned project debug keystore (2026-12-21): the v1.1.0 desk build was
+    // signed by a throwaway ~/.android debug key from a recycled desk
+    // session, so no later build could ever update it in place. From
+    // v1.2.0 on, debug builds sign with THIS repo-resident key so every
+    // future update installs over the last without wiping app data.
+    signingConfigs {
+        create("awDebug") {
+            storeFile = rootProject.file("signing/aw-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("awDebug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

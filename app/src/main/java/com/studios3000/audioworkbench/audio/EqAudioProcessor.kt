@@ -36,6 +36,7 @@ class EqAudioProcessor : AudioProcessor {
     private var streamEnded = false
 
     private var builtParams: EqParams? = null
+    private var builtGain = 1.0
     private var builtSampleRate = -1
     private var builtChannels = -1
     private var channelChains: Array<Array<Biquad>> = emptyArray()
@@ -44,6 +45,19 @@ class EqAudioProcessor : AudioProcessor {
     /** Called from the UI thread whenever the EQ settings change. */
     fun setParams(params: EqParams) {
         pendingParams.set(params)
+    }
+
+    /**
+     * Per-version playback gain (0f..2f) from Compare. Applied inside the
+     * PCM chain so gains ABOVE 100% actually amplify — ExoPlayer's own
+     * volume caps at 1.0, which silently ate the top half of the slider
+     * before this stage existed (diagnosed 2026-12-21).
+     */
+    @Volatile
+    var playbackGainLinear: Double = 1.0
+
+    fun setPlaybackGain(gain: Float) {
+        playbackGainLinear = gain.coerceIn(0f, 2f).toDouble()
     }
 
     fun currentParams(): EqParams = pendingParams.get()
@@ -71,7 +85,7 @@ class EqAudioProcessor : AudioProcessor {
         val params = pendingParams.get()
         val out = ByteBuffer.allocateDirect(remaining).order(ByteOrder.nativeOrder())
 
-        if (!params.isAudible() || inputFormat.sampleRate <= 0) {
+        if ((!params.isAudible() && playbackGainLinear == 1.0) || inputFormat.sampleRate <= 0) {
             out.put(inputBuffer.duplicate())
             out.flip()
             outputQueue.addLast(out)
@@ -170,7 +184,7 @@ class EqAudioProcessor : AudioProcessor {
 
     private fun ensureChain(params: EqParams) {
         val format = inputFormat
-        if (builtParams == params &&
+        if (builtParams == params && builtGain == playbackGainLinear &&
             builtSampleRate == format.sampleRate &&
             builtChannels == format.channelCount &&
             channelChains.isNotEmpty()
@@ -178,7 +192,7 @@ class EqAudioProcessor : AudioProcessor {
             return
         }
         val template = EqChain.buildSections(params, format.sampleRate)
-        preampLinear = 10.0.pow(params.preampDb.toDouble() / 20.0)
+        preampLinear = 10.0.pow(params.preampDb.toDouble() / 20.0) * playbackGainLinear
         val existing = channelChains
         channelChains = if (existing.size == format.channelCount &&
             existing.all { it.size == template.size }
@@ -192,6 +206,7 @@ class EqAudioProcessor : AudioProcessor {
             Array(format.channelCount) { template.map { it.freshCopy() }.toTypedArray() }
         }
         builtParams = params
+        builtGain = playbackGainLinear
         builtSampleRate = format.sampleRate
         builtChannels = format.channelCount
     }

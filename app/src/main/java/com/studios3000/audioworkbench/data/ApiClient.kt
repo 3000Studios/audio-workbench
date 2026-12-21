@@ -185,6 +185,101 @@ class ApiClient(private val baseUrlProvider: () -> String) {
             dest
         }
 
+    // ---------- AI Vocal Rescue ----------
+
+    /** POST /jobs/{id}/rescue/analyze -> analysis + AI-chosen params. */
+    suspend fun rescueAnalyze(jobId: String): RescueState = withContext(Dispatchers.IO) {
+        val empty = "".toRequestBody("application/json".toMediaTypeOrNull())
+        execute(requestBuilder("/jobs/$jobId/rescue/analyze").post(empty).build()).use { response ->
+            parseRescue(JSONObject(response.body?.string() ?: "{}"))
+        }
+    }
+
+    /** POST /jobs/{id}/rescue/render with the (possibly user-tuned) params. */
+    suspend fun rescueRender(jobId: String, params: RescueParams) = withContext(Dispatchers.IO) {
+        val bands = org.json.JSONArray()
+        params.bandGainsDb.forEach { bands.put(it.toDouble()) }
+        val freqs = org.json.JSONArray()
+        params.bandFreqsHz.forEach { freqs.put(it) }
+        val p = JSONObject()
+            .put("hp_freq_hz", params.hpFreqHz)
+            .put("band_freqs_hz", freqs)
+            .put("band_gains_db", bands)
+            .put("denoise_db", params.denoiseDb.toDouble())
+            .put("gate_threshold_db", params.gateThresholdDb.toDouble())
+            .put("comp_ratio", params.compRatio.toDouble())
+            .put("comp_threshold_db", params.compThresholdDb.toDouble())
+            .put("gain_db", params.gainDb.toDouble())
+            .put("presence_db", (params.bandGainsDb.getOrNull(5) ?: 0f).toDouble())
+            .put("clarity_db", (params.bandGainsDb.getOrNull(6) ?: 0f).toDouble())
+        val body = JSONObject().put("params", p).toString()
+            .toRequestBody("application/json".toMediaTypeOrNull())
+        execute(requestBuilder("/jobs/$jobId/rescue/render").post(body).build()).use { response ->
+            response.body?.string() // drain
+        }
+    }
+
+    /** GET /jobs/{id}/rescue -> full rescue state incl. transcript words. */
+    suspend fun rescueState(jobId: String): RescueState = withContext(Dispatchers.IO) {
+        parseRescue(getJson("/jobs/$jobId/rescue"))
+    }
+
+    private fun parseRescue(json: JSONObject): RescueState {
+        fun numMap(obj: JSONObject?): Map<String, Double> {
+            if (obj == null) return emptyMap()
+            val out = LinkedHashMap<String, Double>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                out[k] = obj.optDouble(k, Double.NaN)
+            }
+            return out.filterValues { !it.isNaN() }
+        }
+        val p = json.optJSONObject("params")
+        val params = p?.let {
+            val freqs = it.optJSONArray("band_freqs_hz")
+            val gains = it.optJSONArray("band_gains_db")
+            RescueParams(
+                hpFreqHz = it.optInt("hp_freq_hz", 100),
+                bandFreqsHz = (0 until (freqs?.length() ?: 0)).map { i -> freqs!!.optInt(i) }
+                    .ifEmpty { listOf(60, 150, 300, 600, 1200, 2400, 4800, 9600) },
+                bandGainsDb = (0 until (gains?.length() ?: 0)).map { i -> gains!!.optDouble(i).toFloat() }
+                    .ifEmpty { List(8) { 0f } },
+                denoiseDb = it.optDouble("denoise_db", 8.0).toFloat(),
+                gateThresholdDb = it.optDouble("gate_threshold_db", -40.0).toFloat(),
+                compRatio = it.optDouble("comp_ratio", 3.0).toFloat(),
+                compThresholdDb = it.optDouble("comp_threshold_db", -26.0).toFloat(),
+                gainDb = it.optDouble("gain_db", 0.0).toFloat()
+            )
+        }
+        val words = ArrayList<WordItem>()
+        val tx = json.optJSONObject("transcript")
+        val warr = tx?.optJSONArray("words")
+        if (warr != null) {
+            for (i in 0 until warr.length()) {
+                val w = warr.optJSONObject(i) ?: continue
+                words.add(
+                    WordItem(
+                        text = w.optString("w", ""),
+                        startSec = w.optDouble("start", 0.0),
+                        endSec = w.optDouble("end", 0.0),
+                        probability = if (w.has("p")) w.optDouble("p") else null
+                    )
+                )
+            }
+        }
+        return RescueState(
+            status = json.optString("status", "idle"),
+            analysis = numMap(json.optJSONObject("analysis")),
+            params = params,
+            before = numMap(json.optJSONObject("before")),
+            after = numMap(json.optJSONObject("after")),
+            transcriptStatus = json.optString("transcript_status").ifBlank { null },
+            words = words,
+            error = json.optString("error").ifBlank { null }
+        )
+    }
+
     /** GET /jobs/{id}/export.zip streamed to [dest]. Returns dest. */
     suspend fun downloadExportZip(jobId: String, dest: File): File =
         withContext(Dispatchers.IO) {
