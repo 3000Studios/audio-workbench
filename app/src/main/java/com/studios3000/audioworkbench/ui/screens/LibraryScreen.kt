@@ -17,10 +17,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,10 +31,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.studios3000.audioworkbench.data.Engines
 import com.studios3000.audioworkbench.data.RecordingItem
 import com.studios3000.audioworkbench.state.AppViewModel
 import com.studios3000.audioworkbench.ui.components.AwCard
@@ -125,17 +130,16 @@ fun LibraryScreen(vm: AppViewModel) {
             }
         } else {
             items(vm.recordings, key = { it.id }) { item ->
-                RecordingRow(item, selected = vm.selectedRecording?.id == item.id) {
-                    vm.selectRecording(item)
-                }
+                RecordingRow(vm, item)
             }
         }
     }
 }
 
 @Composable
-private fun RecordingRow(item: RecordingItem, selected: Boolean, onClick: () -> Unit) {
-    AwCard(modifier = Modifier.clickable(onClick = onClick)) {
+private fun RecordingRow(vm: AppViewModel, item: RecordingItem) {
+    val selected = vm.selectedRecording?.id == item.id
+    AwCard(modifier = Modifier.clickable { vm.selectRecording(item) }) {
         Column {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(item.displayName, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -146,6 +150,39 @@ private fun RecordingRow(item: RecordingItem, selected: Boolean, onClick: () -> 
                 "${formatDuration(item.durationMs)}  •  ${formatSize(item.sizeBytes)}",
                 color = AwMuted, fontSize = 13.sp
             )
+            if (selected) {
+                // Local transport: the Master plays straight from its file on
+                // this device — no backend, no PROCESS ALL required.
+                val isLoadedMaster = vm.loadedMasterId == item.id && vm.activeVersion == Engines.MASTER
+                val playingThis = isLoadedMaster && vm.isPlaying
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        if (isLoadedMaster && vm.player.currentMediaItem != null) {
+                            vm.togglePlayPause()
+                        } else {
+                            vm.playVersion(Engines.MASTER, keepPosition = false)
+                        }
+                    }) {
+                        Icon(
+                            if (playingThis) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (playingThis) "Pause Master" else "Play Master",
+                            tint = AwPlasmaCyan
+                        )
+                    }
+                    Text(
+                        if (isLoadedMaster) {
+                            "${formatDuration(vm.positionMs)} / ${formatDuration(vm.durationMs)}"
+                        } else {
+                            "Play the Master — no processing needed"
+                        },
+                        color = AwMuted, fontSize = 13.sp
+                    )
+                }
+            }
         }
     }
 }

@@ -298,6 +298,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var activeVersion by mutableStateOf(Engines.MASTER)
         private set
 
+    /** Id of the recording whose local file is currently loaded as the MASTER. */
+    var loadedMasterId by mutableStateOf<String?>(null)
+        private set
+
     /** Per-version gain, 0f..2f (0–200%). Stored for every version. */
     val gains = mutableStateMapOf<String, Float>().apply {
         Engines.VERSION_KEYS.forEach { put(it, 1f) }
@@ -345,6 +349,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     player.currentPosition
                 } else 0L
                 activeVersion = version
+                loadedMasterId = selectedRecording?.id
                 applyGain(version)
                 player.setMediaItem(MediaItem.fromUri(Uri.fromFile(local)), resumeAt)
                 player.prepare()

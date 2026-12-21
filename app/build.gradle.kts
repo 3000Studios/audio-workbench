@@ -12,8 +12,8 @@ android {
         applicationId = "com.studios3000.audioworkbench"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.2.1"
     }
 
     // Pinned project debug keystore (2026-12-21): the v1.1.0 desk build was

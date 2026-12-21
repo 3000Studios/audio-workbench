@@ -63,15 +63,19 @@ fun CompareScreen(vm: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SectionTitle("Compare") }
-        if (vm.jobId == null) {
+        // The MASTER is a local file: it is ready (and playable here) as soon
+        // as a recording is imported — no backend job required. Only gate the
+        // empty state on having NO ready version at all.
+        if (readyVersions.isEmpty()) {
             item {
                 Text(
-                    "Nothing to compare yet. Import a recording in Library, then run PROCESS ALL.",
+                    if (vm.jobId == null)
+                        "Nothing to compare yet. Import a recording in Library — the Master plays here right away, no processing needed."
+                    else
+                        "Versions will appear here as engines finish.",
                     color = AwMuted
                 )
             }
-        } else if (readyVersions.isEmpty()) {
-            item { Text("Versions will appear here as engines finish.", color = AwMuted) }
         } else {
             item {
                 Row(
@@ -154,7 +158,7 @@ private fun SpectrogramView(vm: AppViewModel) {
             )
         } else {
             Text(
-                "Spectrogram loading…",
+                if (vm.jobId == null) "Local Master — spectrogram arrives after PROCESS ALL." else "Spectrogram loading…",
                 color = AwMuted,
                 modifier = Modifier.padding(12.dp)
             )
